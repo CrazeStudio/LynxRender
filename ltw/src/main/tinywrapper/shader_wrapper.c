@@ -10,9 +10,11 @@
 #include <GLES3/gl3.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include "string_utils.h"
 #include "egl.h"
 #include "proc.h"
+#include "shader_cache.h"
 
 typedef struct {
     GLenum shader_type;
@@ -21,6 +23,8 @@ typedef struct {
 
 typedef struct {
     GLuint frag_shader;
+    // Fragment shader with the output locations patched in, attached by glLinkProgram (0 if none).
+    GLuint patched_shader;
     GLchar* colorbindings[MAX_DRAWBUFFERS];
 } program_info_t;
 
@@ -67,6 +71,8 @@ void glBindFragDataLocation( 	GLuint program,
     if(program_info == NULL || colorNumber >= MAX_DRAWBUFFERS) return;
     // Insert binding name at the specific index
     GLchar** pname = &program_info->colorbindings[colorNumber];
+    // Rebinding the same output must not leak the previous name
+    if(*pname != NULL) free(*pname);
     if(asprintf(pname, "%s", name) == -1) {
         *pname = NULL;
     }
@@ -99,13 +105,25 @@ void glLinkProgram(GLuint program) {
         // Don't have any fragment shader to patch the locations in, fall through.
         goto fallthrough;
     }
+    if(program_info->patched_shader != 0) {
+        // The program is being relinked and still has our patched shader attached.
+        if(unordered_map_get(current_context->shader_map, (void*)program_info->frag_shader) == NULL) {
+            // The application already deleted the original shader, so keep the patched one attached.
+            goto fallthrough;
+        }
+        // Put the original back, so that the patch is re-applied from scratch (and never attached twice).
+        es3_functions.glDetachShader(program, program_info->patched_shader);
+        es3_functions.glAttachShader(program, program_info->frag_shader);
+        program_info->patched_shader = 0;
+    }
     shader_info_t *shader = unordered_map_get(current_context->shader_map, (void*)program_info->frag_shader);
-    if(shader == NULL) {
+    if(shader == NULL || shader->source == NULL) {
         printf("LTWShdrWp: failed to patch frag data location due to missing shader info\n");
         goto fallthrough;
     }
     int nsrc_size = (int)(strlen(shader->source) + 1);
     char* new_source = malloc(nsrc_size);
+    if(new_source == NULL) goto fallthrough;
     memcpy(new_source, shader->source, nsrc_size);
     bool changesMade = false;
     for(GLuint i = 0; i < MAX_DRAWBUFFERS; i++) {
@@ -117,8 +135,6 @@ void glLinkProgram(GLuint program) {
     if(!changesMade) {
         free(new_source);
         goto fallthrough;
-    }else {
-        //printf("\n\n\nShader Result POST PATCH\n%s\n\n\n", new_source);
     }
     const GLchar* const_source = (const GLchar*)new_source;
     GLuint patched_shader = es3_functions.glCreateShader(GL_FRAGMENT_SHADER);
@@ -129,20 +145,28 @@ void glLinkProgram(GLuint program) {
     }
     es3_functions.glShaderSource(patched_shader, 1, &const_source, NULL);
     es3_functions.glCompileShader(patched_shader);
-    free(new_source);
     GLint compileStatus;
     es3_functions.glGetShaderiv(patched_shader, GL_COMPILE_STATUS, &compileStatus);
     if(compileStatus != GL_TRUE) {
-        GLint logSize;
+        GLint logSize = 0;
         es3_functions.glGetShaderiv(patched_shader, GL_INFO_LOG_LENGTH, &logSize);
-        GLchar log[logSize];
-        es3_functions.glGetShaderInfoLog(patched_shader, logSize, NULL, log);
-        printf("LTWShdrWp: failed to compile patched fragment shader, using default. Log:\n\n%s\n\nShader content:\n\n%s\n\n", log, const_source);
+        GLchar* log = logSize > 0 ? malloc((size_t) logSize) : NULL;
+        if(log != NULL) {
+            es3_functions.glGetShaderInfoLog(patched_shader, logSize, NULL, log);
+        }
+        printf("LTWShdrWp: failed to compile patched fragment shader, using default. Log:\n\n%s\n\nShader content:\n\n%s\n\n",
+               log != NULL ? log : "(no log)", const_source);
+        free(log);
+        free(new_source);
+        es3_functions.glDeleteShader(patched_shader);
         goto fallthrough;
     }
+    free(new_source);
     es3_functions.glDetachShader(program, program_info->frag_shader);
     es3_functions.glAttachShader(program, patched_shader);
+    program_info->patched_shader = patched_shader;
     es3_functions.glLinkProgram(program);
+    // Flagged for deletion, the driver keeps it alive while it is attached to the program.
     es3_functions.glDeleteShader(patched_shader);
     return;
     fallthrough:
@@ -172,6 +196,13 @@ void glDeleteShader(GLuint shader) {
     free(old_shaderinfo);
 }
 
+// Length of one entry of the glShaderSource string array (a negative or missing length means NUL terminated).
+static size_t source_part_length(const GLchar *const*string, const GLint *length, GLsizei index) {
+    if(string[index] == NULL) return 0;
+    if(length != NULL && length[index] >= 0) return (size_t) length[index];
+    return strlen(string[index]);
+}
+
 void glShaderSource(GLuint shader, GLsizei count, const GLchar *const*string, const GLint *length) {
     if(!current_context) return;
     shader_info_t* shader_info = unordered_map_get(current_context->shader_map, (void*)shader);
@@ -180,28 +211,46 @@ void glShaderSource(GLuint shader, GLsizei count, const GLchar *const*string, co
         es3_functions.glShaderSource(shader, count, string, length);
         return;
     }
+    if(count <= 0 || string == NULL) {
+        es3_functions.glShaderSource(shader, count, string, length);
+        return;
+    }
 
     size_t target_length = 0;
-#define SRC_LEN(x) length != NULL ? length[x] : strlen(string[x])
-    for(GLsizei i = 0; i < count; i++) target_length += SRC_LEN(i);
+    for(GLsizei i = 0; i < count; i++) target_length += source_part_length(string, length, i);
     GLchar* target_string = malloc((target_length + 1) * sizeof(GLchar));
+    if(target_string == NULL) {
+        es3_functions.glShaderSource(shader, count, string, length);
+        return;
+    }
     size_t offset = 0;
     for(GLsizei i = 0; i < count; i++) {
-        memcpy(&target_string[offset], string[i], SRC_LEN(i));
+        size_t part_length = source_part_length(string, length, i);
+        if(part_length != 0) memcpy(&target_string[offset], string[i], part_length);
+        offset += part_length;
     }
     target_string[target_length] = 0;
 
-#undef SRC_LEN
-    GLchar* new_source = optimize_shader(target_string, shader_info->shader_type, 460, current_context->shader_version);
-    if(shader_info->source != NULL) free((void*)shader_info->source);
-    if(!new_source) {
-        printf("LTWShdrWp: failed to convert&optimize shader %u, skipping\n", shader);
-        goto end;
-    } else {
-        //printf("\n\n\nShader Result\n%s\n\n\n", new_source);
-        shader_info->source = new_source;
+    // Converting and optimizing a shader is by far the most expensive thing done here, so reuse earlier results.
+    GLchar* new_source = shader_cache_load(target_string, shader_info->shader_type, current_context->shader_version);
+    if(new_source == NULL) {
+        new_source = optimize_shader(target_string, shader_info->shader_type, 460, current_context->shader_version);
+        if(new_source != NULL) {
+            shader_cache_store(target_string, shader_info->shader_type, current_context->shader_version, new_source);
+        }
     }
-    es3_functions.glShaderSource(shader, 1, &shader_info->source, 0);
-    end:
+
+    // The previous source is stale from here on, whatever happens next.
+    if(shader_info->source != NULL) {
+        free((void*)shader_info->source);
+        shader_info->source = NULL;
+    }
+    if(!new_source) {
+        printf("LTWShdrWp: failed to convert&optimize shader %u, passing it through unchanged\n", shader);
+        es3_functions.glShaderSource(shader, count, string, length);
+    } else {
+        shader_info->source = new_source;
+        es3_functions.glShaderSource(shader, 1, &shader_info->source, 0);
+    }
     free(target_string);
 }
