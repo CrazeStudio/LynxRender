@@ -1,27 +1,24 @@
 package git.artdeell.gl4eswrapper;
 
-
 import android.app.Activity;
-import android.content.pm.ApplicationInfo;
-import android.content.pm.PackageManager;
 import android.os.Bundle;
+import android.widget.TextView;
 
+/**
+ * The APK is an FCL renderer plugin. Launchers load libltw.so directly; this
+ * activity is only present to make the plugin discoverable and explain its use
+ * when opened manually.
+ */
 public class MainActivity extends Activity {
-
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        PackageManager packageManager = getPackageManager();
-        ApplicationInfo targetAppInfo = getAppicationInfo(packageManager);
-        startActivity(packageManager.getLaunchIntentForPackage(targetAppInfo.packageName));
-        finish();
-    }
 
-    public ApplicationInfo getAppicationInfo(PackageManager packageManager) {
-        try {
-            return packageManager.getApplicationInfo("git.artdeell.mjlaunch.debug", PackageManager.GET_SHARED_LIBRARY_FILES);
-        }catch (PackageManager.NameNotFoundException e) {
-            return null;
-        }
+        TextView message = new TextView(this);
+        message.setText("LynxRender is installed as a renderer plugin.\n\n"
+                + "Select LynxRender in your FCL-compatible launcher's renderer settings.");
+        message.setTextSize(18);
+        message.setPadding(32, 32, 32, 32);
+        setContentView(message);
     }
 }

@@ -1,12 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application
-        android:allowBackup="true"
-        android:label="TW-Wrapper"
-        android:supportsRtl="true"
+        android:allowBackup="false"
+        android:extractNativeLibs="true"
+        android:label="LynxRender"
+        android:supportsRtl="true">
 
-        tools:targetApi="31">
+        <!-- FCL-compatible launchers discover renderer plugins from an exported
+             MAIN/LAUNCHER activity and the metadata below. -->
+        <activity
+            android:name="git.artdeell.gl4eswrapper.MainActivity"
+            android:exported="true"
+            android:label="LynxRender plugin">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <meta-data android:name="fclPlugin" android:value="true" />
+        <meta-data android:name="zalithRendererPlugin" android:value="true" />
+        <meta-data android:name="des" android:value="LynxRender - LTW OpenGL renderer" />
+        <!-- display name : OpenGL library : EGL library -->
+        <meta-data android:name="renderer" android:value="LynxRender:libltw.so:libltw.so" />
+        <meta-data android:name="pojavEnv" android:value="LIBGL_ES=3:POJAV_RENDERER=opengles3_ltw" />
+        <meta-data android:name="boatEnv" android:value="LIBGL_ES=3:POJAV_RENDERER=opengles3_ltw" />
     </application>
 </manifest>

@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace 'git.artdeell.gl4eswrapper'
-    compileSdk 33
+    namespace 'com.crazestudio.lynxrender'
+    compileSdk 34
 
     defaultConfig {
-        applicationId "git.artdeell.gl4eswrapper"
+        applicationId "com.crazestudio.lynxrender"
         minSdk 21
         targetSdk 33
         versionCode 1
@@ -28,6 +28,6 @@ android {
 }
 
 dependencies {
+    // Packages libltw.so from the native LTW library into the plugin APK.
     implementation project(path: ':ltw')
 }
-
