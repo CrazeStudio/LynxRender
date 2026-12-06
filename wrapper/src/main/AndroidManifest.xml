@@ -26,7 +26,7 @@
         <meta-data android:name="zalithRendererPlugin" android:value="true" />
         <meta-data android:name="des" android:value="LYNX - LTW OpenGL renderer" />
         <!-- display name : OpenGL library : EGL library -->
-        <meta-data android:name="renderer" android:value="LYNX:libltw.so:libltw.so" />
+        <meta-data android:name="renderer" android:value="LYNX:liblynx.so:liblynx.so" />
         <meta-data android:name="pojavEnv" android:value="LIBGL_ES=3:POJAV_RENDERER=opengles3_lynx" />
         <meta-data android:name="boatEnv" android:value="LIBGL_ES=3:POJAV_RENDERER=opengles3_lynx" />
     </application>
