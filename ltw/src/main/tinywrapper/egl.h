@@ -21,6 +21,8 @@
 
 typedef struct {
     bool ready;
+    // The host driver can draw many base vertex ranges with a single call (GL_EXT_draw_elements_base_vertex + GL_EXT_multi_draw_arrays).
+    bool multiDrawBaseVertex;
     GLuint indirectRenderBuffer;
     // Write position inside the indirect command ring buffer, in bytes.
     GLsizeiptr ringOffset;

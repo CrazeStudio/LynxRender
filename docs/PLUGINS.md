@@ -1,4 +1,4 @@
-# LTW plugins and configuration
+# OpenLTW plugins and configuration
 
 ## Plugin API (version 1)
 
@@ -10,14 +10,14 @@ int      ltw_plugin_init(const ltw_api_t *api);  // required, return 0 on succes
 ```
 
 Set `LTW_PLUGINS` to a colon separated list of absolute `.so` paths. Plugins are loaded once when
-LTW loads, in list order. A plugin that is missing the init symbol, needs a newer API version or
+the renderer loads, in list order. A plugin that is missing the init symbol, needs a newer API version or
 returns non-zero from `ltw_plugin_init` is rolled back and skipped; it can never crash the load.
 
 Inside `ltw_plugin_init` a plugin can:
 
 | Call | Purpose |
 | --- | --- |
-| `api->override_proc(name, fn, &original)` | Replace the function LTW returns from `eglGetProcAddress` / `glXGetProcAddress`. `original` is the previous plugin's override, LTW's implementation or the host driver's (NULL if none exists, so plugins can add new functions). Overrides chain in load order. |
+| `api->override_proc(name, fn, &original)` | Replace the function returned from `eglGetProcAddress` / `glXGetProcAddress`. `original` is the previous plugin's override, the renderer's implementation or the host driver's (NULL if none exists, so plugins can add new functions). Overrides chain in load order. |
 | `api->add_extension(name)` | Add a name to `GL_EXTENSIONS` / `glGetStringi`. |
 | `api->get_caps(&caps)` | Read what the host supports (call it from the render thread, after a context is current). Set `caps.struct_size = sizeof(caps)` first. |
 | `api->get_host_proc(name)` | Resolve a function straight from the driver. |
@@ -44,7 +44,13 @@ See `docs/example_plugin.c`.
 | `LTW_ENABLE_TIMER_QUERY` | off | Force real timer queries. |
 | `LTW_DEBUG` | off | Allow `GL_DEBUG_OUTPUT`. Produces very large logs. |
 
-Indirect multi-draw note: when the driver has no `GL_EXT_multi_draw_indirect`, LTW emulates
+Indirect multi-draw note: when the driver has no `GL_EXT_multi_draw_indirect`, the renderer emulates
 `glMultiDrawElementsIndirect` / `glMultiDrawArraysIndirect` with one indirect draw per command on
 OpenGL ES 3.1+. OpenGL ES requires the last field of each command (`baseInstance` on desktop GL)
 to be zero.
+
+## Profiling
+
+The fastest way to find what limits a particular device is to record a play session with Perfetto or
+`simpleperf` and look at the render thread. Compare `LIBGL_NOERROR=1`, `LTW_SHADER_CACHE_DIR` and
+`LTW_MULTIDRAW_LOOP=1` one at a time; the best setting differs per GPU driver.

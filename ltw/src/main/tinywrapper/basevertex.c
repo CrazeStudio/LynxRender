@@ -6,6 +6,7 @@
 #include <GLES3/gl31.h>
 #include <stdio.h>
 #include <stdint.h>
+#include <string.h>
 #include "proc.h"
 #include "egl.h"
 #include "main.h"
@@ -25,7 +26,15 @@ typedef struct {
 void basevertex_init(context_t* context) {
     basevertex_renderer_t *renderer = &context->basevertex;
     if(context->drawelementsbasevertex != NULL) {
-        printf("LTW: BaseVertex render calls will use the host driver implementation\n");
+        // Sodium-style renderers issue thousands of base vertex ranges per frame. If the driver can take all of
+        // them in one call, that beats a driver call per range.
+        const char* extensions = (const char*) es3_functions.glGetString(GL_EXTENSIONS);
+        renderer->multiDrawBaseVertex = extensions != NULL
+                                        && strstr(extensions, "GL_EXT_multi_draw_arrays") != NULL
+                                        && strstr(extensions, "GL_EXT_draw_elements_base_vertex") != NULL
+                                        && es3_functions.glMultiDrawElementsBaseVertexEXT != NULL;
+        printf("LTW: BaseVertex render calls will use the host driver implementation%s\n",
+               renderer->multiDrawBaseVertex ? " (batched with GL_EXT_multi_draw_arrays)" : "");
         return;
     }
     if(!context->es31) {
@@ -131,6 +140,10 @@ void glMultiDrawElementsBaseVertex(GLenum mode,
                                    const GLint *basevertex) {
     if(!current_context || drawcount <= 0) return;
     if(current_context->drawelementsbasevertex != NULL) {
+        if(current_context->basevertex.multiDrawBaseVertex) {
+            es3_functions.glMultiDrawElementsBaseVertexEXT(mode, count, type, indices, drawcount, basevertex);
+            return;
+        }
         for(GLsizei i = 0; i < drawcount; i++) {
             current_context->drawelementsbasevertex(mode, count[i], type, indices[i], basevertex[i]);
         }
