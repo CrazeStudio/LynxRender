@@ -4,7 +4,7 @@ LynxRender is an LTW-based OpenGL rendering backend for Mojo Launcher and other 
 
 ### Build the plugin APK
 
-The `wrapper` Android application module packages the native `libltw.so` library from the `ltw` module and advertises it through the FCL renderer-plugin manifest metadata.
+The `wrapper` Android application module packages the native `libltw.so` library from the `ltw` module and advertises it through the FCL renderer-plugin manifest metadata. The APK includes a custom LynxRender launcher icon and a Material 3 companion screen; it appears in the Android app launcher as **LynxRender**.
 
 ```sh
 ./gradlew :wrapper:assembleDebug

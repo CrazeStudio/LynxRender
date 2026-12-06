@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.LynxRender" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#176B66</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#B4F1E9</item>
+        <item name="colorOnPrimaryContainer">#00201D</item>
+        <item name="colorSecondary">#42635F</item>
+        <item name="colorSurface">#F7FAF9</item>
+        <item name="colorOnSurface">#191C1B</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:statusBarColor">?attr/colorSurface</item>
+        <item name="android:navigationBarColor">?attr/colorSurface</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>
