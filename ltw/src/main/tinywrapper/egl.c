@@ -3,14 +3,20 @@
  * Copyright (c) 2025 artDev, SerpentSpirale, CADIndie.
  * For use under LGPL-3.0
  */
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include "egl.h"
 #include "unordered_map/int_hash.h"
 #include "string_utils.h"
 #include "env.h"
+#include "ltw_plugin_internal.h"
 #include <string.h>
 
 thread_local context_t *current_context;
 unordered_map* context_map;
+// Contexts are created, made current and destroyed from several threads (shared contexts), so the map needs a lock.
+static pthread_mutex_t context_map_lock = PTHREAD_MUTEX_INITIALIZER;
 
 EGLContext (*host_eglCreateContext)(EGLDisplay dpy, EGLConfig config, EGLContext share_context, const EGLint *attrib_list);
 EGLBoolean (*host_eglDestroyContext)(EGLDisplay dpy, EGLContext ctx);
@@ -60,6 +66,9 @@ static void free_context(context_t* tw_context) {
     unordered_map_free(tw_context->shader_map);
     unordered_map_free(tw_context->program_map);
     unordered_map_free(tw_context->framebuffer_map);
+    for(int i = 0; i < MAX_BOUND_BASEBUFFERS; i++) {
+        if(tw_context->bound_basebuffers[i] != NULL) unordered_map_free(tw_context->bound_basebuffers[i]);
+    }
     if(tw_context->extensions_string != NULL) free(tw_context->extensions_string);
     if(tw_context->nextras != 0 && tw_context->extra_extensions_array != NULL) {
         for(int i = 0; i < tw_context->nextras; i++) {
@@ -114,12 +123,19 @@ void build_extension_string(context_t* context) {
     if(context->buffer_texture_ext || context->es32) {
         add_extra_extension(context, &length, "GL_ARB_texture_buffer_object");
     }
-    add_extra_extension(context, &length, "GL_ARB_draw_elements_base_vertex");
+    // Only advertise base vertex draws when they can really be executed (host driver or the ES 3.1 indirect emulation).
+    if(context->drawelementsbasevertex != NULL || context->basevertex.ready) {
+        add_extra_extension(context, &length, "GL_ARB_draw_elements_base_vertex");
+    }
     // Required by Iris. Indexed variants are available since ES3.2 or with OES/EXT_draw_buffers_indexed extensions
     if(context->blending.available)
         add_extra_extension(context, &length, "GL_ARB_draw_buffers_blend");
-    add_extra_extension(context, &length, "GL_ARB_clear_texture");
-    // Used by Minecraft for the GPU usage counter (see Blaze3D TimerQuery)
+    // glClearTexImage works either through GL_EXT_clear_texture or the framebuffer based fallback.
+    if(context->clear_texture || context->framebuffer_copier.ready) {
+        add_extra_extension(context, &length, "GL_ARB_clear_texture");
+    }
+    // Used by Minecraft for the GPU usage counter (see Blaze3D TimerQuery).
+    // Real timer queries come from EXT_disjoint_timer_query, otherwise query.c fakes them.
     add_extra_extension(context, &length, "GL_ARB_timer_query");
     if(context->multidraw_indirect) {
         add_extra_extension(context, &length, "GL_ARB_draw_indirect"); // Well, duh, we already should support it
@@ -130,9 +146,6 @@ void build_extension_string(context_t* context) {
     if(context->base_instance) {
         add_extra_extension(context, &length, "GL_ARB_base_instance");
     }
-    // Used by Minecraft for the GPU usage counter
-    if(context->timer_query)
-        add_extra_extension(context, &length, "GL_ARB_timer_query");
     // Compute shaders are ES3.1+. No reason to support older devices
     if(context->es31) {
         add_extra_extension(context, &length, "GL_ARB_shader_image_load_store");
@@ -140,11 +153,16 @@ void build_extension_string(context_t* context) {
         add_extra_extension(context, &length, "GL_ARB_shader_storage_buffer_object");
         add_extra_extension(context, &length, "GL_ARB_compute_shader");
     }
+    // Extensions registered by plugins (see ltw_plugin.h)
+    for(size_t i = 0; i < ltw_plugin_extension_count(); i++) {
+        add_extra_extension(context, &length, ltw_plugin_extension_at(i));
+    }
     // More extensions are possible, but will need way more wraps and tracking.
     fin_extra_extensions(context, length);
 }
 
-static void find_esversion(context_t* context) {
+// Returns true when the ES version is usable and the extension string should be built.
+static bool find_esversion(context_t* context) {
     const char* version = (const char*) es3_functions.glGetString(GL_VERSION);
     const char* shader_version = (const char*) es3_functions.glGetString(GL_SHADING_LANGUAGE_VERSION);
 
@@ -156,7 +174,7 @@ static void find_esversion(context_t* context) {
     if(esmajor == 0 && esminor == 0) goto fail;
     if(esmajor < 3 || context->shader_version < 300) {
         printf("Unsupported OpenGL ES version. This will cause you problems down the line.\n");
-        return;
+        return false;
     }
     if(esmajor == 3) {
         context->es31 = esminor >= 1;
@@ -171,6 +189,10 @@ static void find_esversion(context_t* context) {
     if(strstr(extensions, "GL_EXT_multi_draw_indirect")) context->multidraw_indirect = true;
     if(strstr(extensions, "GL_EXT_base_instance")) context->base_instance = true;
     if(strstr(extensions, "GL_EXT_clear_texture")) context->clear_texture = true;
+    if(strstr(extensions, "GL_EXT_multi_draw_arrays") &&
+       es3_functions.glMultiDrawArraysEXT != NULL && es3_functions.glMultiDrawElementsEXT != NULL) {
+        context->multi_draw_arrays = true;
+    }
 
     // EXT_disjoint_timer_query provides accurate int64 timer queries
     // on Core Profile it's ARB_timer_query instead
@@ -208,11 +230,11 @@ static void find_esversion(context_t* context) {
         blend->available = false;
     }
 #undef SET_FUNC
-    build_extension_string(context);
 
-    return;
+    return true;
     fail:
     printf("LTW: Failed to detect OpenGL ES version");
+    return false;
 }
 
 void basevertex_init(context_t* context);
@@ -225,11 +247,14 @@ static void init_incontext(context_t* tw_context) {
         tw_context->max_drawbuffers = MAX_DRAWBUFFERS;
     }
 
-    find_esversion(tw_context);
+    bool version_ok = find_esversion(tw_context);
 
     basevertex_init(tw_context);
     buffer_copier_init(tw_context);
     es3_functions.glGenBuffers(1, &tw_context->multidraw_element_buffer);
+
+    // Built last, so that the advertised extensions reflect what the helpers above could really set up.
+    if(version_ok) build_extension_string(tw_context);
 }
 
 EGLContext eglCreateContext(EGLDisplay dpy, EGLConfig config, EGLContext share_context, const EGLint *attrib_list) {
@@ -241,13 +266,19 @@ EGLContext eglCreateContext(EGLDisplay dpy, EGLConfig config, EGLContext share_c
         host_eglDestroyContext(dpy, phys_context);
         return EGL_NO_CONTEXT;
     }
+    pthread_mutex_lock(&context_map_lock);
     unordered_map_put(context_map, phys_context, tw_context);
+    pthread_mutex_unlock(&context_map_lock);
     return phys_context;
 }
 
 EGLBoolean eglDestroyContext (EGLDisplay dpy, EGLContext ctx) {
     if(!host_eglDestroyContext(dpy, ctx)) return EGL_FALSE;
+    pthread_mutex_lock(&context_map_lock);
     context_t* old_ctx = unordered_map_remove(context_map, ctx);
+    pthread_mutex_unlock(&context_map_lock);
+    if(old_ctx == NULL) return EGL_TRUE;
+    if(current_context == old_ctx) current_context = NULL;
     free_context(old_ctx);
     free(old_ctx);
     return EGL_TRUE;
@@ -259,10 +290,15 @@ EGLBoolean eglMakeCurrent (EGLDisplay dpy, EGLSurface draw, EGLSurface read, EGL
         current_context = NULL;
         return EGL_TRUE;
     }
+    pthread_mutex_lock(&context_map_lock);
     context_t* tw_context = unordered_map_get(context_map, ctx);
+    pthread_mutex_unlock(&context_map_lock);
     if(tw_context == NULL) {
-        printf("TinywrapperEGL: Failed to find context %p\n", ctx);
-        abort();
+        // Not one of ours (for example created by a plugin or the host). Don't take the whole process down:
+        // the context stays current in the driver, LTW just has no state for it.
+        printf("TinywrapperEGL: Failed to find context %p, GL calls on this thread will be ignored\n", ctx);
+        current_context = NULL;
+        return EGL_TRUE;
     }
     if(!tw_context->context_rdy) {
         init_incontext(tw_context);

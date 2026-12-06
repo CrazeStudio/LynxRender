@@ -12,6 +12,7 @@
 #include "proc.h"
 #include "egl.h"
 #include "libraryinternal.h"
+#include "ltw_plugin_internal.h"
 #define GL_GLEXT_PROTOTYPES
 #include "GL/gl.h"
 #include "GL/glext.h"
@@ -53,6 +54,8 @@ __attribute__((constructor, used)) void proc_init(){
     if(host_eglGetProcAddress == NULL) error_sysegl();
     init_egl();
     init_es3_proc();
+    // Plugins may call back into LTW (get_host_proc, override_proc), so load them once everything above is ready.
+    ltw_plugins_load();
 }
 
 // This is exported for it to be automatically picked up by LWJGL's symbol resolver.
@@ -62,7 +65,9 @@ __attribute__((used)) eglMustCastToProperFunctionPointerType glXGetProcAddress(c
 
 extern void* resolve_stub(const char* procname);
 
-eglMustCastToProperFunctionPointerType eglGetProcAddress(const char *procname) {
+// LTW's own resolution, without plugin overrides.
+eglMustCastToProperFunctionPointerType ltw_resolve_base(const char *procname) {
+    if(procname == NULL) return NULL;
     // EGL functions that we implement.
     // All of the other platform EGL functions will be redirected into Android's default EGL implementation.
     if(!strncmp(procname, "egl", 3)) {
@@ -86,4 +91,12 @@ fallback:
         function = resolve_stub(procname);
     }
     return function;
+}
+
+eglMustCastToProperFunctionPointerType eglGetProcAddress(const char *procname) {
+    if(procname == NULL) return NULL;
+    // Plugin overrides win over everything else; they chain to whatever they replaced.
+    eglMustCastToProperFunctionPointerType plugin_function = ltw_plugin_lookup(procname);
+    if(plugin_function != NULL) return plugin_function;
+    return ltw_resolve_base(procname);
 }

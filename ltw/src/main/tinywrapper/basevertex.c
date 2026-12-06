@@ -5,6 +5,7 @@
  */
 #include <GLES3/gl31.h>
 #include <stdio.h>
+#include <stdint.h>
 #include "proc.h"
 #include "egl.h"
 #include "main.h"
@@ -16,6 +17,10 @@ typedef struct {
     GLint baseVertex;
     GLuint reservedMustBeZero;
 } indirect_pass_t;
+
+// Draw commands are streamed through a ring buffer instead of re-specifying a buffer for every draw.
+#define INDIRECT_RING_BYTES (256 * 1024)
+#define INDIRECT_BATCH 256
 
 void basevertex_init(context_t* context) {
     basevertex_renderer_t *renderer = &context->basevertex;
@@ -33,6 +38,12 @@ void basevertex_init(context_t* context) {
         printf("LTW: Failed to initialize indirect buffers: %x\n", error);
         return;
     }
+    GLint previous_binding = 0;
+    es3_functions.glGetIntegerv(GL_DRAW_INDIRECT_BUFFER_BINDING, &previous_binding);
+    es3_functions.glBindBuffer(GL_DRAW_INDIRECT_BUFFER, renderer->indirectRenderBuffer);
+    es3_functions.glBufferData(GL_DRAW_INDIRECT_BUFFER, INDIRECT_RING_BYTES, NULL, GL_STREAM_DRAW);
+    es3_functions.glBindBuffer(GL_DRAW_INDIRECT_BUFFER, (GLuint) previous_binding);
+    renderer->ringOffset = 0;
     renderer->ready = true;
 }
 
@@ -45,9 +56,27 @@ GLint type_bytes(GLenum type) {
     }
 }
 
-static void restore_state(GLuint element_buffer) {
+static void restore_state(void) {
     es3_functions.glBindBuffer(GL_DRAW_INDIRECT_BUFFER, current_context->bound_buffers[get_buffer_index(GL_DRAW_INDIRECT_BUFFER)]);
 }
+
+// Copies `count` commands into the ring buffer and returns their byte offset. GL_DRAW_INDIRECT_BUFFER is left
+// bound to the ring buffer; callers must call restore_state() when they are done.
+static GLintptr upload_commands(basevertex_renderer_t *renderer, const indirect_pass_t *commands, GLsizei count) {
+    GLsizeiptr bytes = (GLsizeiptr) sizeof(indirect_pass_t) * count;
+    es3_functions.glBindBuffer(GL_DRAW_INDIRECT_BUFFER, renderer->indirectRenderBuffer);
+    if(renderer->ringOffset + bytes > INDIRECT_RING_BYTES) {
+        // Orphan the old storage so the GPU can keep reading it while we start over.
+        es3_functions.glBufferData(GL_DRAW_INDIRECT_BUFFER, INDIRECT_RING_BYTES, NULL, GL_STREAM_DRAW);
+        renderer->ringOffset = 0;
+    }
+    GLintptr offset = (GLintptr) renderer->ringOffset;
+    es3_functions.glBufferSubData(GL_DRAW_INDIRECT_BUFFER, offset, bytes, commands);
+    renderer->ringOffset += bytes;
+    return offset;
+}
+
+static bool warned_no_element_buffer = false;
 
 void glDrawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, const void *indices, GLint basevertex) {
     if(!current_context) return;
@@ -61,13 +90,18 @@ void glDrawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, const voi
     es3_functions.glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &elementbuffer);
     if(elementbuffer == 0) {
         // I am not bothered enough to implement this.
-        printf("LTW: Base vertex draws without element buffer are not supported\n");
+        if(!warned_no_element_buffer) {
+            warned_no_element_buffer = true;
+            printf("LTW: Base vertex draws without element buffer are not supported\n");
+        }
         return;
     }
     GLint typeBytes = type_bytes(type);
+    if(typeBytes <= 0) return;
     uintptr_t indicesPointer = (uintptr_t)indices;
     if(indicesPointer % typeBytes != 0) {
         printf("LTW: misaligned base vertex draw not supported\n");
+        return;
     }
     indirect_pass_t indirect_pass;
     indirect_pass.count = count;
@@ -75,13 +109,19 @@ void glDrawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, const voi
     indirect_pass.baseVertex = basevertex;
     indirect_pass.instanceCount = 1;
     indirect_pass.reservedMustBeZero = 0;
-    es3_functions.glBindBuffer(GL_DRAW_INDIRECT_BUFFER, renderer->indirectRenderBuffer);
-    es3_functions.glBufferData(GL_DRAW_INDIRECT_BUFFER, sizeof(indirect_pass_t), &indirect_pass, GL_STREAM_DRAW);
-    es3_functions.glDrawElementsIndirect(mode, type, 0);
-    restore_state(elementbuffer);
+    GLintptr offset = upload_commands(renderer, &indirect_pass, 1);
+    es3_functions.glDrawElementsIndirect(mode, type, (const void *)(uintptr_t) offset);
+    restore_state();
 }
 
-
+static void flush_batch(basevertex_renderer_t *renderer, GLenum mode, GLenum type, const indirect_pass_t *batch, GLsizei count) {
+    GLintptr offset = upload_commands(renderer, batch, count);
+    if(current_context->multidraw_indirect) {
+        es3_functions.glMultiDrawElementsIndirectEXT(mode, type, (const void *)(uintptr_t) offset, count, 0);
+    } else for(GLsizei i = 0; i < count; i++) {
+        es3_functions.glDrawElementsIndirect(mode, type, (const void *)(uintptr_t)(offset + (GLintptr) sizeof(indirect_pass_t) * i));
+    }
+}
 
 void glMultiDrawElementsBaseVertex(GLenum mode,
                                    const GLsizei *count,
@@ -89,7 +129,7 @@ void glMultiDrawElementsBaseVertex(GLenum mode,
                                    const void * const *indices,
                                    GLsizei drawcount,
                                    const GLint *basevertex) {
-    if(!current_context) return;
+    if(!current_context || drawcount <= 0) return;
     if(current_context->drawelementsbasevertex != NULL) {
         for(GLsizei i = 0; i < drawcount; i++) {
             current_context->drawelementsbasevertex(mode, count[i], type, indices[i], basevertex[i]);
@@ -102,30 +142,35 @@ void glMultiDrawElementsBaseVertex(GLenum mode,
     es3_functions.glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &elementbuffer);
     if(elementbuffer == 0) {
         // I am not bothered enough to implement this.
-        printf("LTW: Base vertex draws without element buffer are not supported\n");
+        if(!warned_no_element_buffer) {
+            warned_no_element_buffer = true;
+            printf("LTW: Base vertex draws without element buffer are not supported\n");
+        }
         return;
     }
     GLint typeBytes = type_bytes(type);
-    indirect_pass_t indirect_passes[drawcount];
+    if(typeBytes <= 0) return;
+    // Commands are built in fixed size batches, so the number of draws can't overflow the stack.
+    indirect_pass_t batch[INDIRECT_BATCH];
+    GLsizei filled = 0;
     for(GLsizei i = 0; i < drawcount; i++) {
+        if(count[i] <= 0) continue;
         uintptr_t indicesPointer = (uintptr_t)indices[i];
         if(indicesPointer % typeBytes != 0) {
             printf("LTW: misaligned base vertex draw not supported (draw %i)\n", i);
-            return;
+            continue;
         }
-        indirect_pass_t* pass = &indirect_passes[i];
+        indirect_pass_t* pass = &batch[filled++];
         pass->count = count[i];
         pass->firstIndex = indicesPointer / typeBytes;
         pass->baseVertex = basevertex[i];
         pass->instanceCount = 1;
         pass->reservedMustBeZero = 0;
+        if(filled == INDIRECT_BATCH) {
+            flush_batch(renderer, mode, type, batch, filled);
+            filled = 0;
+        }
     }
-    es3_functions.glBindBuffer(GL_DRAW_INDIRECT_BUFFER, renderer->indirectRenderBuffer);
-    es3_functions.glBufferData(GL_DRAW_INDIRECT_BUFFER, (long)sizeof(indirect_pass_t) * drawcount, indirect_passes, GL_STREAM_DRAW);
-    if(current_context->multidraw_indirect) {
-        es3_functions.glMultiDrawElementsIndirectEXT(mode, type, 0, drawcount, 0);
-    } else for(GLsizei i = 0; i < drawcount; i++) {
-        es3_functions.glDrawElementsIndirect(mode, type, (void*)(sizeof(indirect_pass_t) * i));
-    }
-    restore_state(elementbuffer);
+    if(filled > 0) flush_batch(renderer, mode, type, batch, filled);
+    restore_state();
 }

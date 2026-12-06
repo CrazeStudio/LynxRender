@@ -49,7 +49,7 @@ void glClearDepth(GLdouble depth) {
 void *glMapBuffer(GLenum target, GLenum access) {
     if(!current_context) return NULL;
 
-    GLenum access_range;
+    GLenum access_range = 0;
     GLint length;
 
     switch (target) {
@@ -80,6 +80,11 @@ void *glMapBuffer(GLenum target, GLenum access) {
         case GL_READ_WRITE:
             access_range = GL_MAP_READ_BIT | GL_MAP_WRITE_BIT;
             break;
+
+        default:
+            // Used to be passed on uninitialized
+            printf("ERROR: glMapBuffer invalid access=0x%x\n", access);
+            return NULL;
     }
 
     es3_functions.glGetBufferParameteriv(target, GL_BUFFER_SIZE, &length);
@@ -230,6 +235,8 @@ INTERNAL bool filter_params_float(GLenum target, GLenum pname, GLfloat param) {
         if(param != 0.0f) {
             static bool lodbias_trigger = false;
             if(!lodbias_trigger) {
+                // Used to be never set, which printed this on every single call
+                lodbias_trigger = true;
                 printf("LTW: setting GL_TEXTURE_LOD_BIAS to nondefault value not supported\n");
             }
         }
@@ -255,11 +262,21 @@ static void remove_mipmaps(GLenum pname, GLint* param) {
 static void make_depthtex_nearest(GLenum target, GLenum pname, GLint *param) {
     if(!current_context->es31) return;
     if(pname != GL_TEXTURE_MIN_FILTER && pname != GL_TEXTURE_MAG_FILTER) return;
+    // NEAREST is exactly what a depth texture needs, so there is nothing to patch and no reason to ask the driver
+    if(*param == GL_NEAREST) return;
     GLint depth_type = GL_NONE;
     es3_functions.glGetTexLevelParameteriv(target, 0, GL_TEXTURE_DEPTH_TYPE, &depth_type);
     if(depth_type != GL_NONE) {
         *param = GL_NEAREST;
     }
+}
+
+// OpenGL ES has no combined GL_TEXTURE_SWIZZLE_RGBA, only one parameter per channel.
+static void apply_swizzle(GLenum target, const GLint *rgba) {
+    es3_functions.glTexParameteri(target, GL_TEXTURE_SWIZZLE_R, rgba[0]);
+    es3_functions.glTexParameteri(target, GL_TEXTURE_SWIZZLE_G, rgba[1]);
+    es3_functions.glTexParameteri(target, GL_TEXTURE_SWIZZLE_B, rgba[2]);
+    es3_functions.glTexParameteri(target, GL_TEXTURE_SWIZZLE_A, rgba[3]);
 }
 
 void glTexParameterf( 	GLenum target,
@@ -293,6 +310,10 @@ void glTexParameteriv( 	GLenum target,
                           GLenum pname,
                           const GLint * params) {
     if(!current_context) return;
+    if(pname == GL_TEXTURE_SWIZZLE_RGBA) {
+        apply_swizzle(target, params);
+        return;
+    }
     if(!filter_params_integer(target, pname, *params)) return;
     if(!filter_params_float(target, pname, (GLfloat)*params)) return;
     //remove_mipmaps(pname, params);
@@ -311,6 +332,7 @@ void glTexParameterIiv( 	GLenum target,
         }
         return;
     }
+    apply_swizzle(target, params);
 }
 
 void glTexParameterIuiv( 	GLenum target,
@@ -324,6 +346,8 @@ void glTexParameterIuiv( 	GLenum target,
         }
         return;
     }
+    GLint rgba[4] = { (GLint) params[0], (GLint) params[1], (GLint) params[2], (GLint) params[3] };
+    apply_swizzle(target, rgba);
 }
 
 void glRenderbufferStorage(	GLenum target,
@@ -505,7 +529,6 @@ void glGetIntegerv(GLenum pname, GLint* data) {
         case GL_NUM_EXTENSIONS:
             es3_functions.glGetIntegerv(pname, data);
             (*data) += current_context->nextras;
-            printf("GL_NUM_EXTENSIONS: %i\n", (*data));
             return;
         case GL_MAX_COLOR_ATTACHMENTS:
             *data = MAX_FBTARGETS;
