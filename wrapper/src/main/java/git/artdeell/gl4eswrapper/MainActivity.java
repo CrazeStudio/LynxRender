@@ -1,5 +1,7 @@
 package git.artdeell.gl4eswrapper;
 
+import com.crazestudio.lynxrender.R;
+
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.ViewGroup;
