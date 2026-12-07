@@ -19,6 +19,8 @@
 #define MAX_TMUS 8
 #define MAX_TEXTARGETS 8
 
+struct uniform_cache;
+
 typedef struct {
     bool ready;
     // The host driver can draw many base vertex ranges with a single call (GL_EXT_draw_elements_base_vertex + GL_EXT_multi_draw_arrays).
@@ -96,6 +98,9 @@ typedef struct {
     GLint max_drawbuffers;
     GLuint bound_buffers[MAX_BOUND_BUFFERS];
     GLuint program;
+    // Uniform cache of `uniform_cache_program`, resolved lazily by uniform_cache.c
+    struct uniform_cache* uniform_cache;
+    GLuint uniform_cache_program;
     GLuint draw_framebuffer;
     GLuint read_framebuffer;
     char* extensions_string;

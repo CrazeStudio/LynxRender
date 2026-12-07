@@ -13,6 +13,7 @@
 #include "egl.h"
 #include "libraryinternal.h"
 #include "ltw_plugin_internal.h"
+#include "uniform_cache.h"
 #define GL_GLEXT_PROTOTYPES
 #include "GL/gl.h"
 #include "GL/glext.h"
@@ -77,6 +78,11 @@ eglMustCastToProperFunctionPointerType ltw_resolve_base(const char *procname) {
     }
     // If the function doesn't start with "gl", don't even bother, pass through immediately.
     if(strncmp(procname, "gl", 2) != 0) goto fallback;
+    // These write uniforms of programs that are not current (or replace a program wholesale), which the uniform cache
+    // can't see. An application that uses them gets no caching rather than stale values.
+    if(!strncmp(procname, "glProgramUniform", 16) || !strcmp(procname, "glProgramBinary")) {
+        uniform_cache_disable(procname);
+    }
 #define GLESOVERRIDE(name)                                        \
     if(!strcmp(procname, #name)) {                                \
         printf("LTW: Overridden %s\n", #name);                        \

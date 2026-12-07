@@ -15,6 +15,7 @@
 #include "egl.h"
 #include "proc.h"
 #include "shader_cache.h"
+#include "uniform_cache.h"
 
 typedef struct {
     GLenum shader_type;
@@ -25,8 +26,18 @@ typedef struct {
     GLuint frag_shader;
     // Fragment shader with the output locations patched in, attached by glLinkProgram (0 if none).
     GLuint patched_shader;
+    // Last uniform values written to this program (created on first use, see uniform_cache.c).
+    struct uniform_cache* uniform_cache;
     GLchar* colorbindings[MAX_DRAWBUFFERS];
 } program_info_t;
+
+struct uniform_cache *program_uniform_cache(GLuint program) {
+    if(!current_context) return NULL;
+    program_info_t *info = unordered_map_get(current_context->program_map, (void*)program);
+    if(info == NULL) return NULL;
+    if(info->uniform_cache == NULL) info->uniform_cache = uniform_cache_create();
+    return info->uniform_cache;
+}
 
 GLuint glCreateProgram(void) {
     if(!current_context) return 0;
@@ -46,6 +57,14 @@ void glDeleteProgram(GLuint program) {
     es3_functions.glDeleteProgram(program);
     program_info_t *old_programinfo = unordered_map_remove(current_context->program_map, (void*)program);
     if(old_programinfo == NULL) return;
+    if(old_programinfo->uniform_cache != NULL) {
+        // The program may still be current (deletion is deferred), so make sure nothing keeps pointing at the cache.
+        if(current_context->uniform_cache == old_programinfo->uniform_cache) {
+            current_context->uniform_cache = NULL;
+            current_context->uniform_cache_program = 0;
+        }
+        uniform_cache_destroy(old_programinfo->uniform_cache);
+    }
     for(GLuint i = 0; i < MAX_DRAWBUFFERS; i++) {
         const GLchar* binding = old_programinfo->colorbindings[i];
         if(binding != NULL) free((void*)binding);
@@ -101,6 +120,8 @@ static void insert_fragout_pos(char* source, int* size, const char* name, GLuint
 void glLinkProgram(GLuint program) {
     if(!current_context) return;
     program_info_t* program_info = unordered_map_get(current_context->program_map, (void*)program);
+    // Linking resets every uniform of the program to zero, so nothing remembered about it is valid any more.
+    if(program_info != NULL && program_info->uniform_cache != NULL) uniform_cache_reset(program_info->uniform_cache);
     if(program_info == NULL || program_info->frag_shader == 0) {
         // Don't have any fragment shader to patch the locations in, fall through.
         goto fallthrough;
