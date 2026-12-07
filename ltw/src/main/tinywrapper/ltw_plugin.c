@@ -9,6 +9,7 @@
 #include <string.h>
 #include "ltw_plugin.h"
 #include "ltw_plugin_internal.h"
+#include "uniform_cache.h"
 #include "egl.h"
 
 #define LTW_MAX_OVERRIDES 128
@@ -93,6 +94,10 @@ static int api_get_caps(ltw_caps_t *out) {
     return 0;
 }
 
+static void api_invalidate_state(void) {
+    uniform_cache_invalidate_all();
+}
+
 static const ltw_api_t host_api = {
     .api_version = LTW_PLUGIN_API_VERSION,
     .struct_size = sizeof(ltw_api_t),
@@ -100,6 +105,7 @@ static const ltw_api_t host_api = {
     .override_proc = api_override_proc,
     .add_extension = api_add_extension,
     .get_caps = api_get_caps,
+    .invalidate_state = api_invalidate_state,
 };
 
 static void rollback(size_t overrides_before, size_t extensions_before) {

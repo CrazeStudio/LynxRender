@@ -21,6 +21,7 @@ Inside `ltw_plugin_init` a plugin can:
 | `api->add_extension(name)` | Add a name to `GL_EXTENSIONS` / `glGetStringi`. |
 | `api->get_caps(&caps)` | Read what the host supports (call it from the render thread, after a context is current). Set `caps.struct_size = sizeof(caps)` first. |
 | `api->get_host_proc(name)` | Resolve a function straight from the driver. |
+| `api->invalidate_state()` | Call it after changing GL state through `get_host_proc` functions (setting uniforms, switching programs). The renderer caches uniform values and forgets them when you call this. |
 
 Registration is only allowed during `ltw_plugin_init`. The tables are read-only afterwards, so
 lookups need no locks.
@@ -36,6 +37,7 @@ See `docs/example_plugin.c`.
 | --- | --- | --- |
 | `LTW_PLUGINS` | unset | Plugins to load (see above). |
 | `LTW_SHADER_CACHE_DIR` | unset (cache off) | Directory for the converted-shader cache. Created if missing. Delete it after changing other `LTW_*` options. |
+| `LTW_UNIFORM_CACHE` | on | Skip `glUniform*` calls that would write the value a uniform already has. Turns itself off for the rest of the run if uniforms are set from a second context or the application uses `glProgramUniform*` / `glProgramBinary`. Set to `0` to disable. |
 | `LTW_MULTIDRAW_LOOP` | off | Use a loop of `glDrawElements` calls instead of a copy for `glMultiDrawElements` when `GL_EXT_multi_draw_arrays` is missing. Faster on some GPUs, slower on others; benchmark. |
 | `LIBGL_NOERROR` | off | `glGetError` always returns 0 and never touches the driver. Fastest, but hides real errors from mods. |
 | `LTW_NEVER_FLUSH_BUFFERS` | on | Prevent explicit buffer flushes. |
@@ -52,5 +54,5 @@ to be zero.
 ## Profiling
 
 The fastest way to find what limits a particular device is to record a play session with Perfetto or
-`simpleperf` and look at the render thread. Compare `LIBGL_NOERROR=1`, `LTW_SHADER_CACHE_DIR` and
-`LTW_MULTIDRAW_LOOP=1` one at a time; the best setting differs per GPU driver.
+`simpleperf` and look at the render thread. Compare `LIBGL_NOERROR=1`, `LTW_SHADER_CACHE_DIR`,
+`LTW_UNIFORM_CACHE=0` and `LTW_MULTIDRAW_LOOP=1` one at a time; the best setting differs per GPU driver.

@@ -17,7 +17,7 @@ add_link_options("$<$<CONFIG:Release>:-flto=thin>")
 
 # The shared library keeps the file name libltw.so: launchers load it by that name and mods detect the renderer
 # through the "LTW" in its GL_VERSION string. OpenLTW is the product name.
-add_library(ltw SHARED basevertex.c blending.c egl.c framebuffer.c env.c glformats.c license_notice.c ltw_plugin.c main.c multidraw.c of_buffer_copier.c proc.c query.c shader_cache.c shader_wrapper.c string_utils.c stubs.c unpack.c vertexattrib.c)
+add_library(ltw SHARED basevertex.c blending.c egl.c framebuffer.c env.c glformats.c license_notice.c ltw_plugin.c main.c multidraw.c of_buffer_copier.c proc.c query.c shader_cache.c shader_wrapper.c string_utils.c stubs.c uniform_cache.c unpack.c vertexattrib.c)
 include_directories("${CMAKE_SOURCE_DIR}")
 add_subdirectory(unordered_map)
 add_subdirectory(vgpu_shaderconv)

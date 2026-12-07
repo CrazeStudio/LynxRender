@@ -48,8 +48,8 @@ typedef struct ltw_api {
      * Replace the function that LTW hands out for `name` through eglGetProcAddress /
      * glXGetProcAddress (this is what LWJGL uses). `*original` receives the function that would
      * have been returned otherwise (the previous plugin's override, LTW's own implementation or the
-     * host driver's). It is NULL if nothing provides `name`, which lets a plugin add brand new
-     * functions. Returns 0 on success, -1 on failure.
+     * host driver's). It is NULL if nothing provides `name`, which lets a plugin add new functions.
+     * Returns 0 on success, -1 on failure.
      */
     int (*override_proc)(const char *name, void *fn, void **original);
 
@@ -58,6 +58,13 @@ typedef struct ltw_api {
 
     /* Query the capabilities of the context current on the calling thread. Returns 0 on success. */
     int (*get_caps)(ltw_caps_t *out);
+
+    /*
+     * Call this after changing GL state through get_host_proc() functions behind LTW's back (for example setting
+     * uniforms or switching programs with the raw driver functions). LTW caches some state, such as uniform
+     * values, and forgets it when you call this.
+     */
+    void (*invalidate_state)(void);
 } ltw_api_t;
 
 typedef int (*ltw_plugin_init_fn)(const ltw_api_t *api);
