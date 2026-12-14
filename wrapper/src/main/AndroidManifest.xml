@@ -1,12 +1,43 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application
         android:allowBackup="true"
-        android:label="TW-Wrapper"
+        android:label="@string/app_name"
         android:supportsRtl="true"
+        android:theme="@style/LynxTheme">
 
-        tools:targetApi="31">
+        <activity
+            android:name="git.artdeell.gl4eswrapper.MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- FclPlugin / Zalith / CrazeLauncher Renderer Plugin Metadata -->
+        <meta-data
+            android:name="fclPlugin"
+            android:value="true" />
+        <meta-data
+            android:name="renderer"
+            android:value="Lynx:libltw.so:libltw.so" />
+        <meta-data
+            android:name="des"
+            android:value="Lynx PC-Grade OpenGL-to-GLES Renderer (CrazeStudio)" />
+        <meta-data
+            android:name="pojavEnv"
+            android:value="LIBGL_NOERROR=1:LTW_NEVER_FLUSH_BUFFERS=1:LTW_COHERENT_DYNAMIC_STORAGE=1" />
+        <meta-data
+            android:name="boatEnv"
+            android:value="LIBGL_NOERROR=1:LTW_NEVER_FLUSH_BUFFERS=1" />
+        <meta-data
+            android:name="minMCVer"
+            android:value="1.12" />
+        <meta-data
+            android:name="maxMCVer"
+            android:value="" />
     </application>
+
 </manifest>
