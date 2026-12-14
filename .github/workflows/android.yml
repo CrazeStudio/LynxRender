@@ -1,29 +1,45 @@
 name: Android CI
 
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+  workflow_dispatch:
 
 jobs:
   build:
-
-    runs-on: ubuntu-latest
-
+    runs-on: ubuntu-22.04
     steps:
-    - uses: actions/checkout@v4
-    - name: set up JDK 11
-      uses: actions/setup-java@v4
-      with:
-        java-version: '11'
-        distribution: 'temurin'
-        cache: gradle
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: true
 
-    - name: Grant execute permission for gradlew
-      run: chmod +x gradlew
-    - name: Build with Gradle
-      run: ./gradlew :ltw:assembleRelease
-    - name: Upload AAR
-      uses: actions/upload-artifact@v4.6.0
-      with:
-         name: output-aar
-         path: ltw/build/outputs/aar/ltw-release.aar
-         if-no-files-found: error
-       
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build LTW AAR & Lynx Renderer APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :ltw:assembleRelease :wrapper:assembleDebug
+
+      - name: Upload AAR Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: output-aar
+          path: ltw/build/outputs/aar/ltw-release.aar
+          if-no-files-found: error
+
+      - name: Upload Lynx Renderer APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: LynxRenderer-apk
+          path: wrapper/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
